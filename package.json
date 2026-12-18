@@ -1,0 +1,16 @@
+{
+  "name": "eice-chatbot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=.env src/server.js",
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "ingest": "node --env-file-if-exists=.env src/ingest.js"
+  },
+  "dependencies": {
+    "pg": "^8.13.1",
+    "pgvector": "^0.3.1"
+  }
+}
+

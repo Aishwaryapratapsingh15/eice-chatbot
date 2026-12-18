@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: eice-chatbot-pg-local
+    environment:
+      POSTGRES_USER: eice_dev
+      POSTGRES_PASSWORD: eice_local_password
+      POSTGRES_DB: eice_chatbot
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata_local:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eice_dev -d eice_chatbot"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  pgdata_local:
