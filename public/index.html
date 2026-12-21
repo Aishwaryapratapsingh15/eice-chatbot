@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EICE Technology Assistant — Demo</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #1d4ed8;
+      --primary-hover: #1e40af;
+      --bot-bg: #f8fafc;
+      --ok: #16a34a;
+      --warn: #d97706;
+      --err: #dc2626;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+
+    .chat-app {
+      width: 100%;
+      max-width: 780px;
+      height: calc(100vh - 40px);
+      max-height: 760px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .chat-header {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #0f172a;
+      color: #ffffff;
+    }
+
+    .brand h1 {
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+
+    .brand p {
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-top: 2px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: #e2e8f0;
+      background: rgba(255, 255, 255, 0.1);
+      padding: 4px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #94a3b8;
+    }
+
+    .status-dot.ok { background: #22c55e; }
+    .status-dot.degraded { background: #f59e0b; }
+    .status-dot.error { background: #ef4444; }
+
+    .clear-btn {
+      background: transparent;
+      color: #e2e8f0;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .clear-btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .msg-row {
+      display: flex;
+      width: 100%;
+    }
+
+    .msg-row.user {
+      justify-content: flex-end;
+    }
+
+    .msg-row.bot {
+      justify-content: flex-start;
+    }
+
+    .bubble {
+      max-width: 82%;
+      padding: 11px 14px;
+      border-radius: 12px;
+      font-size: 14px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-wrap: break-word;
+    }
+
+    .msg-row.user .bubble {
+      background: var(--primary);
+      color: #ffffff;
+      border-bottom-right-radius: 4px;
+    }
+
+    .msg-row.bot .bubble {
+      background: var(--bot-bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+    }
+
+    .bubble.error {
+      background: #fef2f2;
+      color: #991b1b;
+      border-color: #fecaca;
+    }
+
+    .badge {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .badge-saved {
+      background: #dcfce7;
+      color: #166534;
+    }
+
+    .badge-pending {
+      background: #fef3c7;
+      color: #92400e;
+    }
+
+    .typing {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .dots {
+      display: inline-flex;
+      gap: 3px;
+    }
+
+    .dots span {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #94a3b8;
+      animation: pulse 1.2s infinite ease-in-out;
+    }
+
+    .dots span:nth-child(2) { animation-delay: 0.2s; }
+    .dots span:nth-child(3) { animation-delay: 0.4s; }
+
+    @keyframes pulse {
+      0%, 80%, 100% { opacity: 0.35; transform: scale(0.85); }
+      40% { opacity: 1; transform: scale(1); }
+    }
+
+    .chips {
+      padding: 8px 18px;
+      border-top: 1px solid var(--border);
+      background: #f8fafc;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .chip {
+      background: var(--surface);
+      color: #334155;
+      border: 1px solid #cbd5e1;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .chip:hover:not(:disabled) {
+      border-color: var(--primary);
+      color: var(--primary);
+    }
+
+    .chip:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .composer {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 10px;
+      background: var(--surface);
+    }
+
+    .composer input {
+      flex: 1;
+      padding: 10px 13px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      outline: none;
+    }
+
+    .composer input:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.12);
+    }
+
+    .composer button {
+      background: var(--primary);
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .composer button:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .composer button:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    @media (max-width: 640px) {
+      body { padding: 0; }
+      .chat-app {
+        height: 100vh;
+        max-height: none;
+        border-radius: 0;
+        border: none;
+      }
+      .bubble { max-width: 90%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="chat-app">
+    <header class="chat-header">
+      <div class="brand">
+        <h1>EICE Technology Assistant</h1>
+        <p>Local RAG &amp; Demo Lead Capture</p>
+      </div>
+      <div class="header-actions">
+        <div class="status" id="statusPill" title="Backend health status">
+          <span class="status-dot" id="statusDot"></span>
+          <span id="statusText">Checking...</span>
+        </div>
+        <button type="button" class="clear-btn" id="clearBtn">Clear chat</button>
+      </div>
+    </header>
+
+    <section class="messages" id="messages" aria-live="polite"></section>
+
+    <div class="chips" id="chips">
+      <button type="button" class="chip" data-prompt="I have a banquet hall with 25 staff. Which EICE software can manage it?">Banquet hall software</button>
+      <button type="button" class="chip" data-prompt="How does AskEICE work and does our data stay in-house?">AskEICE overview</button>
+      <button type="button" class="chip" data-prompt="What AI engineering services does EICE Technology offer?">AI engineering services</button>
+      <button type="button" class="chip" data-prompt="I want to book a demo for EICE Rise">Book a demo</button>
+      <button type="button" class="chip" data-prompt="What is the capital of France?">Off-topic guardrail</button>
+    </div>
+
+    <form class="composer" id="chatForm">
+      <input
+        type="text"
+        id="messageInput"
+        maxlength="2000"
+        placeholder="Ask about EICE products, EICE Rise modules, or services..."
+        autocomplete="off"
+      />
+      <button type="submit" id="sendBtn">Send</button>
+    </form>
+  </main>
+
+  <script>
+    const messagesEl = document.getElementById('messages');
+    const chatForm = document.getElementById('chatForm');
+    const messageInput = document.getElementById('messageInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const statusDot = document.getElementById('statusDot');
+    const statusText = document.getElementById('statusText');
+    const chips = document.querySelectorAll('.chip');
+
+    let history = [];
+    let isSending = false;
+
+    const WELCOME_TEXT =
+      'Hi! I am the EICE Technology assistant. Ask me about our products, EICE Rise modules, AskEICE, or services — or let me know if you want to schedule a demo.';
+
+    function setBusy(busy) {
+      isSending = busy;
+      messageInput.disabled = busy;
+      sendBtn.disabled = busy;
+      chips.forEach((chip) => {
+        chip.disabled = busy;
+      });
+    }
+
+    function scrollToBottom() {
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function addMessage(role, text, booking, isError) {
+      const row = document.createElement('div');
+      row.className = 'msg-row ' + role;
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble' + (isError ? ' error' : '');
+
+      const body = document.createElement('div');
+      body.textContent = text;
+      bubble.appendChild(body);
+
+      if (booking && booking.saved) {
+        const badge = document.createElement('div');
+        badge.className = 'badge badge-saved';
+        badge.textContent = 'Demo request saved - Reference #' + booking.bookingId;
+        bubble.appendChild(badge);
+      } else if (booking && booking.wantsDemo) {
+        const badge = document.createElement('div');
+        badge.className = 'badge badge-pending';
+        badge.textContent = 'Collecting demo details...';
+        bubble.appendChild(badge);
+      }
+
+      row.appendChild(bubble);
+      messagesEl.appendChild(row);
+      scrollToBottom();
+    }
+
+    function addTypingIndicator() {
+      const row = document.createElement('div');
+      row.className = 'msg-row bot';
+      row.id = 'typingRow';
+
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble typing';
+
+      const dots = document.createElement('span');
+      dots.className = 'dots';
+      dots.appendChild(document.createElement('span'));
+      dots.appendChild(document.createElement('span'));
+      dots.appendChild(document.createElement('span'));
+
+      const label = document.createElement('span');
+      label.textContent = 'Thinking...';
+
+      bubble.appendChild(dots);
+      bubble.appendChild(label);
+      row.appendChild(bubble);
+      messagesEl.appendChild(row);
+      scrollToBottom();
+    }
+
+    function removeTypingIndicator() {
+      const typingRow = document.getElementById('typingRow');
+      if (typingRow) {
+        typingRow.remove();
+      }
+    }
+
+    async function checkHealth() {
+      try {
+        const res = await fetch('/api/health');
+        const data = await res.json();
+        if (res.ok && data.status === 'ok') {
+          statusDot.className = 'status-dot ok';
+          statusText.textContent = 'Postgres & Ollama OK';
+        } else {
+          statusDot.className = 'status-dot degraded';
+          statusText.textContent = 'Degraded';
+        }
+      } catch {
+        statusDot.className = 'status-dot error';
+        statusText.textContent = 'Offline';
+      }
+    }
+
+    async function sendMessage(rawText) {
+      const text = rawText.trim();
+      if (!text || isSending) {
+        return;
+      }
+
+      addMessage('user', text);
+      messageInput.value = '';
+      setBusy(true);
+      addTypingIndicator();
+
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: text,
+            history: history.slice(-6),
+          }),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        removeTypingIndicator();
+
+        if (!res.ok) {
+          addMessage(
+            'bot',
+            data.error || 'Request failed (HTTP ' + res.status + ').',
+            null,
+            true
+          );
+          return;
+        }
+
+        const reply = data.reply || 'No reply returned.';
+        addMessage('bot', reply, data.booking || null, false);
+
+        history.push({ role: 'user', content: text });
+        history.push({ role: 'assistant', content: reply });
+      } catch {
+        removeTypingIndicator();
+        addMessage(
+          'bot',
+          'Could not reach the chatbot server. Confirm npm run dev is running.',
+          null,
+          true
+        );
+      } finally {
+        setBusy(false);
+        messageInput.focus();
+      }
+    }
+
+    function resetChat() {
+      if (isSending) {
+        return;
+      }
+      history = [];
+      messagesEl.innerHTML = '';
+      addMessage('bot', WELCOME_TEXT);
+      messageInput.focus();
+    }
+
+    chatForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      sendMessage(messageInput.value);
+    });
+
+    chips.forEach((chip) => {
+      chip.addEventListener('click', () => {
+        sendMessage(chip.getAttribute('data-prompt') || '');
+      });
+    });
+
+    clearBtn.addEventListener('click', resetChat);
+
+    resetChat();
+    checkHealth();
+  </script>
+</body>
+</html>

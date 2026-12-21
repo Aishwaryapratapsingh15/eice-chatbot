@@ -4,13 +4,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --watch --env-file-if-exists=.env src/server.js",
-    "start": "node --env-file-if-exists=.env src/server.js",
-    "ingest": "node --env-file-if-exists=.env src/ingest.js"
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "dev": "tsx watch --env-file-if-exists=.env src/server.ts",
+    "start": "node --env-file-if-exists=.env dist/server.js",
+    "ingest": "node --env-file-if-exists=.env dist/ingest.js",
+    "ingest:dev": "tsx --env-file-if-exists=.env src/ingest.ts"
   },
   "dependencies": {
     "pg": "^8.13.1",
     "pgvector": "^0.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
   }
 }
-
