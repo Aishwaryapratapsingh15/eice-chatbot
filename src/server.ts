@@ -3,6 +3,16 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { config } from './config.js';
 import { pool } from './db.js';
 import { handleChatTurn } from './chat.js';
+import { ensureSchema } from './knowledge.js';
+import {
+  checkChatLimits,
+  checkSessionStartLimit,
+  clientIp,
+  isValidSessionToken,
+  issueSessionToken,
+  sessionRequired,
+  verifyTurnstile,
+} from './security.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,42 +26,10 @@ function errorMessage(err: unknown): string {
 }
 
 const MAX_BODY_BYTES = 16 * 1024; // 16 KB
-const RATE_LIMIT_WINDOW_MS = 60_000; // 1 minute
-const RATE_LIMIT_MAX_REQUESTS = 20;
-interface RateBucket {
-  windowStart: number;
-  count: number;
-}
-
-const ipBuckets = new Map<string, RateBucket>();
-
 interface ChatRequestBody {
   message?: unknown;
   history?: unknown;
 }
-
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const entry = ipBuckets.get(ip);
-
-  if (!entry || now - entry.windowStart > RATE_LIMIT_WINDOW_MS) {
-    ipBuckets.set(ip, { windowStart: now, count: 1 });
-    return false;
-  }
-
-  entry.count += 1;
-  return entry.count > RATE_LIMIT_MAX_REQUESTS;
-}
-
-// Periodically clear expired IP entries so memory stays flat.
-setInterval(() => {
-  const now = Date.now();
-  for (const [ip, entry] of ipBuckets.entries()) {
-    if (now - entry.windowStart > RATE_LIMIT_WINDOW_MS) {
-      ipBuckets.delete(ip);
-    }
-  }
-}, RATE_LIMIT_WINDOW_MS).unref();
 
 function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
   const origin = req.headers.origin;
@@ -62,7 +40,7 @@ function setCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Chat-Session');
 }
 
 function sendJson(
@@ -105,32 +83,23 @@ function readJsonBody(req: IncomingMessage): Promise<unknown> {
 }
 
 async function handleHealth(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const result: { status: string; postgres: string; ollama: string } = {
+  const result: { status: string; postgres: string; pages: number; llmConfigured: boolean } = {
     status: 'ok',
     postgres: 'connected',
-    ollama: 'connected',
+    pages: 0,
+    llmConfigured: config.llmApiKey.length > 0,
   };
   let statusCode = 200;
 
   try {
-    await pool.query('SELECT 1');
-  } catch (err) {
-    result.status = 'degraded';
-    result.postgres = errorMessage(err);
-    statusCode = 503;
-  }
-
-  try {
-    const tagsEndpoint = new URL('/api/tags', config.ollamaUrl);
-    const resp = await fetch(tagsEndpoint, {
-      signal: AbortSignal.timeout(2000),
-    });
-    if (!resp.ok) {
-      throw new Error('HTTP ' + resp.status);
+    const count = await pool.query('SELECT count(*)::int AS n FROM site_pages');
+    result.pages = Number(count.rows[0]?.n ?? 0);
+    if (result.pages === 0 || !result.llmConfigured) {
+      result.status = 'degraded';
     }
   } catch (err) {
     result.status = 'degraded';
-    result.ollama = errorMessage(err);
+    result.postgres = errorMessage(err);
     statusCode = 503;
   }
 
@@ -152,14 +121,51 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && url.pathname === '/api/chat') {
-    const clientIp =
-      [req.headers['x-forwarded-for']].flat().join(',').split(',')[0]?.trim() ||
-      req.socket.remoteAddress ||
-      'unknown';
+  if (req.method === 'POST' && url.pathname === '/api/session') {
+    const ip = clientIp(req);
+    if (!checkSessionStartLimit(ip)) {
+      sendJson(req, res, 429, { error: 'Too many attempts. Please wait a few minutes and try again.' });
+      return;
+    }
+    let sessionBody: { captchaToken?: unknown };
+    try {
+      sessionBody = (await readJsonBody(req)) as { captchaToken?: unknown };
+    } catch {
+      sendJson(req, res, 400, { error: 'Invalid JSON request body.' });
+      return;
+    }
+    const verdict = await verifyTurnstile(sessionBody?.captchaToken, ip);
+    if (verdict === 'failed') {
+      sendJson(req, res, 403, { error: 'Please complete the verification and try again.' });
+      return;
+    }
+    if (verdict === 'unavailable') {
+      sendJson(req, res, 503, { error: 'Verification is unavailable right now. Please try again.' });
+      return;
+    }
+    const session = issueSessionToken();
+    sendJson(req, res, 200, { sessionToken: session.token, expiresInSeconds: session.expiresInSeconds });
+    return;
+  }
 
-    if (isRateLimited(clientIp)) {
-      sendJson(req, res, 429, { error: 'Too many requests. Please wait a minute and try again.' });
+  if (req.method === 'POST' && url.pathname === '/api/chat') {
+    const ip = clientIp(req);
+
+    if (sessionRequired() && !isValidSessionToken(req.headers['x-chat-session'])) {
+      sendJson(req, res, 401, { error: 'Please verify and start a new chat session.', code: 'SESSION_REQUIRED' });
+      return;
+    }
+
+    const limit = checkChatLimits(ip);
+    if (limit !== 'ok') {
+      console.warn('Chat limit hit:', limit);
+      sendJson(req, res, 429, {
+        error:
+          limit === 'per-minute'
+            ? 'Too many requests. Please wait a minute and try again.'
+            : 'The assistant is very busy right now. Please try again later or email ' + config.salesEmail + '.',
+        code: limit,
+      });
       return;
     }
 
@@ -213,6 +219,12 @@ const server = http.createServer(async (req, res) => {
 
   sendJson(req, res, 404, { error: 'Not found' });
 });
+
+ensureSchema().catch((err: unknown) => console.error('Schema check failed:', errorMessage(err)));
+
+if (config.turnstileEnforce && (!config.turnstileSecret || !config.sessionSecret)) {
+  console.error('TURNSTILE_ENFORCE is on but TURNSTILE_SECRET_KEY or SESSION_SECRET is missing.');
+}
 
 server.listen(config.port, () => {
   console.log('Server listening on http://localhost:' + config.port);

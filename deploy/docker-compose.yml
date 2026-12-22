@@ -1,0 +1,55 @@
+# One copy runs per environment on the VPS, e.g. /opt/chatbot-staging (copied there by the workflow).
+# The workflow writes a .env next to it with COMPOSE_PROJECT_NAME, IMAGE_TAG, APP_PORT.
+# Secrets live in app.env, created by hand on the VPS and never committed (see .env.example).
+services:
+  chatbot:
+    image: ghcr.io/anupameice/eice-chatbot:${IMAGE_TAG:?IMAGE_TAG is not set}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # Reachable only from the VPS itself; Nginx proxies /chatbot-api/ to it.
+    ports:
+      - "127.0.0.1:${APP_PORT:?APP_PORT is not set}:8080"
+    env_file:
+      - app.env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://chatbot:${DB_PASSWORD:?DB_PASSWORD is not set}@db:5432/chatbot
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chatbot
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is not set}
+      POSTGRES_DB: chatbot
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatbot -d chatbot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Re-reads the website and refreshes the chatbot's knowledge. Run after each site deploy and nightly:
+  #   docker compose run --rm crawl
+  crawl:
+    image: ghcr.io/anupameice/eice-chatbot:${IMAGE_TAG:?IMAGE_TAG is not set}
+    profiles: ["tools"]
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - app.env
+    environment:
+      DATABASE_URL: postgres://chatbot:${DB_PASSWORD:?DB_PASSWORD is not set}@db:5432/chatbot
+    command: ["node", "dist/crawl.js"]
+
+volumes:
+  pgdata:

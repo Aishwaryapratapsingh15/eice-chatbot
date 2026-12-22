@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EICE Technology Assistant — Demo</title>
+  <title>EICE AI Assistant — Demo</title>
   <style>
     :root {
       --bg: #f1f5f9;
@@ -302,7 +302,7 @@
   <main class="chat-app">
     <header class="chat-header">
       <div class="brand">
-        <h1>EICE Technology Assistant</h1>
+        <h1>EICE AI Assistant</h1>
         <p>Local RAG &amp; Demo Lead Capture</p>
       </div>
       <div class="header-actions">
@@ -350,7 +350,7 @@
     let isSending = false;
 
     const WELCOME_TEXT =
-      'Hi! I am the EICE Technology assistant. Ask me about our products, EICE Rise modules, AskEICE, or services — or let me know if you want to schedule a demo.';
+      'Hi! I am EICE AI Assistant. Ask me about our products, EICE Rise modules, AskEICE, or services — or let me know if you want to schedule a demo.';
 
     function setBusy(busy) {
       isSending = busy;
@@ -430,7 +430,7 @@
         const data = await res.json();
         if (res.ok && data.status === 'ok') {
           statusDot.className = 'status-dot ok';
-          statusText.textContent = 'Postgres & Ollama OK';
+          statusText.textContent = 'Online';
         } else {
           statusDot.className = 'status-dot degraded';
           statusText.textContent = 'Degraded';

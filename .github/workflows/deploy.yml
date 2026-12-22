@@ -1,0 +1,192 @@
+name: CI/CD
+
+# Branch -> environment (VPS folder and port are set in the "resolve" job):
+#   staging -> staging     /opt/chatbot-staging     port 3030   crawls https://staging.eicetechnology.com
+#   main    -> production  /opt/chatbot-production  port 3031   crawls https://www.eicetechnology.com
+#              Production deploys stay OFF until the repo variable PRODUCTION_ENABLED is "true".
+# Pull requests are only checked, never deployed.
+#
+# Secrets (Settings > Secrets and variables > Actions): SSH_HOST, SSH_USER, SSH_PRIVATE_KEY,
+# SSH_KNOWN_HOSTS, optional SSH_PORT. The Anthropic key, Turnstile secret and SMTP password are NOT
+# here: they live in app.env on the VPS, created by hand.
+on:
+  push:
+    branches: [staging, main]
+  pull_request:
+    branches: [staging, main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: anupameice/eice-chatbot
+
+jobs:
+  resolve:
+    name: Pick environment
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.env.outputs.name }}
+      url: ${{ steps.env.outputs.url }}
+      path: ${{ steps.env.outputs.path }}
+      port: ${{ steps.env.outputs.port }}
+      enabled: ${{ steps.env.outputs.enabled }}
+    steps:
+      - id: env
+        env:
+          PRODUCTION_ENABLED: ${{ vars.PRODUCTION_ENABLED }}
+        run: |
+          branch="$GITHUB_REF_NAME"
+          [ "$GITHUB_EVENT_NAME" = "pull_request" ] && branch="pull-request"
+          case "$branch" in
+            staging)
+              name=staging;    url=https://staging.eicetechnology.com
+              path=/opt/chatbot-staging; port=3030; enabled=true ;;
+            main)
+              name=production; url=https://www.eicetechnology.com
+              path=/opt/chatbot-production; port=3031
+              enabled=$([ "$PRODUCTION_ENABLED" = "true" ] && echo true || echo false) ;;
+            *)
+              name=check; url=; path=; port=; enabled=false ;;
+          esac
+          { echo "name=$name"; echo "url=$url"; echo "path=$path"; echo "port=$port"; echo "enabled=$enabled"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Check & build
+    needs: resolve
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      CHATBOT_ENV: ${{ needs.resolve.outputs.name }}
+      DEPLOY: ${{ needs.resolve.outputs.enabled }}
+    outputs:
+      image_tag: ${{ steps.tag.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx tsc --noEmit
+
+      - id: tag
+        if: env.DEPLOY == 'true'
+        run: echo "image_tag=$CHATBOT_ENV-${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+        if: env.DEPLOY == 'true'
+
+      - name: Log in to GHCR
+        if: env.DEPLOY == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        if: env.DEPLOY == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.CHATBOT_ENV }}-latest
+
+  deploy:
+    name: Deploy (${{ needs.resolve.outputs.name }})
+    needs: [resolve, build]
+    if: needs.resolve.outputs.enabled == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ needs.resolve.outputs.name }}
+      url: ${{ needs.resolve.outputs.url }}
+    permissions:
+      contents: read
+      packages: read
+    env:
+      CHATBOT_ENV: ${{ needs.resolve.outputs.name }}
+      DEPLOY_PATH: ${{ needs.resolve.outputs.path }}
+      APP_PORT: ${{ needs.resolve.outputs.port }}
+      IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check settings
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY SSH_KNOWN_HOSTS IMAGE_TAG; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is not set"
+              exit 1
+            fi
+          done
+
+      - name: Set up SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+
+      - name: Copy compose file to the VPS
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "mkdir -p '$DEPLOY_PATH'"
+          scp -i ~/.ssh/deploy_key -P "$SSH_PORT" deploy/docker-compose.yml "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/docker-compose.yml"
+
+      - name: Pull image, restart, and refresh the knowledge
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" \
+            "DEPLOY_PATH='$DEPLOY_PATH' CHATBOT_ENV='$CHATBOT_ENV' IMAGE_TAG='$IMAGE_TAG' APP_PORT='$APP_PORT' GHCR_USER='$GHCR_USER' GHCR_TOKEN='$GHCR_TOKEN' bash -s" <<'EOF'
+          set -euo pipefail
+          cd "$DEPLOY_PATH"
+
+          # app.env (secrets) and DB_PASSWORD are created by hand once; the deploy never overwrites them.
+          [ -f app.env ] || { echo "app.env is missing in $DEPLOY_PATH" >&2; exit 1; }
+          grep -q '^DB_PASSWORD=' .env 2>/dev/null || echo "DB_PASSWORD is missing from $DEPLOY_PATH/.env" >&2
+          DB_PASSWORD_LINE=$(grep '^DB_PASSWORD=' .env 2>/dev/null || true)
+          printf 'COMPOSE_PROJECT_NAME=%s\nIMAGE_TAG=%s\nAPP_PORT=%s\n%s\n' \
+            "eice-chatbot-$CHATBOT_ENV" "$IMAGE_TAG" "$APP_PORT" "$DB_PASSWORD_LINE" > .env
+
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
+          docker compose pull
+          docker compose up -d --remove-orphans
+          docker logout ghcr.io
+
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null "http://127.0.0.1:$APP_PORT/api/health" || \
+               [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$APP_PORT/api/health")" = "503" ]; then
+              echo "Up after $i attempt(s): $IMAGE_TAG"
+              # Fill or refresh the knowledge base from the website (first run creates the tables).
+              docker compose --profile tools run --rm crawl || echo "Crawl failed; the chatbot keeps its previous pages." >&2
+              docker image prune -a -f --filter "label=com.eicetechnology.app=chatbot"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Chatbot did not start" >&2
+          docker compose logs --tail=100
+          exit 1
+          EOF
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
